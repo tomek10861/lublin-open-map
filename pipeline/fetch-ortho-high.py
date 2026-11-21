@@ -24,7 +24,7 @@ def fetch(spec):
  p=cache/spec['file'];side=p.with_suffix('.json')
  if p.exists()and side.exists():
   record=json.loads(side.read_text());im=Image.open(p)
-  if im.size==(spec['width'],spec['height'])and record['url']==spec['url']and record['sha256']==hashlib.sha256(p.read_bytes()).hexdigest():return record
+  if im.size==(spec['width'],spec['height'])and record['url']==spec['url']and record['sha256']==hashlib.sha256(p.read_bytes()).hexdigest():return {**record,**spec}   # placement (row/col/bbox) follows the current grid, not the cached sidecar
  temp=p.with_suffix('.part')
  for attempt in range(3):
   t=subprocess.run(['/usr/bin/curl','-sSfL','--max-time','35',spec['url'],'-o',str(temp)],capture_output=True)
