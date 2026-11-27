@@ -160,8 +160,8 @@ for rid,(title,anchors) in LOOPS.items():
 # course keeps race_open.LEAD_M before the start line and RUNOFF_M after the finish line.
 import race_open
 OPEN={
- 7006:('Lublin · sprint Głęboka do Królewskiej','Sprint',False,[((-900,-262),'Głęboka'),((300,-640),'Głęboka'),((1300,-500),'Narutowicza'),((2200,-105),'Królewska')]),
- 7007:('Lublin · sprint Nałęczowska do Lipowej','Sprint',False,[((-1880,145),'Nałęczowska'),((-1163,-35),'Nałęczowska'),((-400,190),'Racławick'),((850,-60),'Racławick'),((1300,-320),'Lipowa'),((1400,-700),'Lipowa')]),
+ 7006:('Lublin · sprint z Alei Warszawskiej pod Zamek','Sprint',False,[((-2080,1425),'Warszawska'),((-652,184),'Sikorskiego'),((303,51),'Racławick'),((316,-639),'Sowińskiego'),((1259,-1063),'Narutowicza'),((2000,-1250),'Zygmuntowskie'),((2640,-700),'Unii'),((2350,380),'Tysiąclecia'),((2400,700),'Lubartowska')]),
+ 7007:('Lublin · sprint znad Bystrzycy na Aleję Solidarności','Sprint',False,[((2550,-780),'Zamojska'),((2000,-1250),'Piłsudskiego'),((622,-1580),'Nadbystrzycka'),((-300,-1237),None),((-1090,-850),None),((-466,-451),'Wileńska'),((-700,-330),'Głęboka'),((-950,-40),'Kraśnicka'),((-650,184),'Kraśnicka'),((-254,1086),'Sikorskiego'),((-1166,1108),'Solidarności'),((-1450,990),None)]),
  7011:('Lublin · drag Aleja Kraśnicka','Drag',False,[((-2000,-880),'Kraśnicka'),((-760,110),'Kraśnicka')]),
  7012:('Lublin · drag Aleje Racławickie','Drag',False,[((-470,205),'Racławick'),((1100,-95),'Racławick')]),
  7021:('Lublin · drift zjazd Kompozytorów Polskich','Drift',True,[((1110,1490),'Kompozytorów'),((1290,950),'Kompozytorów'),((1160,600),'Kompozytorów')]),
