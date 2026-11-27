@@ -705,7 +705,10 @@ for eid in EVENTS:
  route=json.loads((root/f'route-{eid}.json').read_text());expected=hashlib.sha256(json.dumps(route['course'],separators=(',',':')).encode()).hexdigest()
  if route.get('physicalFit',{}).get('courseSHA256')!=expected:raise ValueError(f'{eid}: run fit-routes.py on the current course before building events')
  course=[[p[0]-ox,p[1]-oy]for p in route['course']];outline=[[p[0]-ox,p[1]-oy]for p in route['outline']]
- b=bytearray(272);struct.pack_into('<HBBBB',b,0,eid,len(outline),1,0,0)
+ import race_open
+ is_open=race_open.is_open(route);kind=race_open.KINDS[route.get('kind','Circuit')]
+ # bytes 6/7: authored kind + 0x80 marker (bit 0 = downhill); retail records keep them zero
+ b=bytearray(272);struct.pack_into('<HBBBBBB',b,0,eid,len(outline),0 if is_open else 1,0,0,kind,0x80|(1 if route.get('downhill')else 0))
  for i,p in enumerate(outline):struct.pack_into('<ff',b,8+i*8,*p)
  nav=bytearray();distance=0
  for i,p in enumerate(course):
@@ -717,7 +720,9 @@ for eid in EVENTS:
  # along the front row's heading (not along the curving course) and must stay inside the
  # 8 m race corridor. 10 slots = the largest shared room (humans + bots).
  GRID_SLOTS=10
- first=course[0];cl=LineString(course);clen=cl.length;s0=clen-8
+ first=course[0];cl=LineString(course);clen=cl.length
+ # circuits: on the final approach; open courses: on the lead-in just behind the start line
+ s0=cl.project(shapely.Point(route['startPoint'][0]-ox,route['startPoint'][1]-oy))-3 if is_open else clen-8
  pa=np.array(cl.interpolate(s0-1.5).coords[0]);pb=np.array(cl.interpolate(s0+1.5).coords[0])
  heading=math.atan2(pb[1]-pa[1],pb[0]-pa[0]);front=np.array(cl.interpolate(s0).coords[0]);fwd=np.array([math.cos(heading),math.sin(heading)])
  for i in range(GRID_SLOTS):
@@ -729,7 +734,9 @@ for eid in EVENTS:
  # corners, start/finish or building overlaps: those omissions were escape holes.
  line=LineString(course);L=line.length
  band=line.buffer(8.0,quad_segs=8,join_style='round')
- if band.geom_type!='Polygon' or not band.is_valid or not band.interiors:
+ # A circuit's band has the infield as an interior ring; an open course's exterior ring
+ # already closes both ends (round caps behind the grid and past the run-off).
+ if band.geom_type!='Polygon' or not band.is_valid or (not is_open and not band.interiors):
   raise ValueError(f'{eid}: course must form a closed race corridor')
  vis={};col={};nseg=0;barrier_length=0
  rings=[band.exterior,*band.interiors]
@@ -761,7 +768,7 @@ for eid in EVENTS:
  for V,I in chev.values():add(2|256|1024|2048|(eid<<16),11,V,I)
  for V,I in vis.values():add(2|256|1024|2048|(eid<<16),10,V,I)
  for V,I in col.values():add(2|256|512|2048|(eid<<16),1,V,I)
- eventReport[eid]={'name':route['name'],'lengthM':round(route['lengthM']),'barrierSegments':nseg,'barrierM':round(barrier_length,2),'closedBoundaryRings':len(rings),'corridorHalfWidthM':8,'wallHeightM':8,'lowerGroundSealed':True,'sideStreetClosures':'continuous boundary','chevrons':nchev}
+ eventReport[eid]={'name':route['name'],'kind':route.get('kind','Circuit'),'downhill':bool(route.get('downhill')),'open':is_open,'lengthM':round(route['lengthM']),'barrierSegments':nseg,'barrierM':round(barrier_length,2),'closedBoundaryRings':len(rings),'corridorHalfWidthM':8,'wallHeightM':8,'lowerGroundSealed':True,'sideStreetClosures':'continuous boundary','chevrons':nchev}
 # world_load_events reads event outlines from the FIRST Paths file only (retail keeps all
 # of a region's records together), so every outline goes into the lowest id's file; each
 # file keeps its own course nodes.

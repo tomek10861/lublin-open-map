@@ -70,6 +70,26 @@ def path(s,e):
  for a,c in zip(ch,ch[1:]):used[(a,c)]+=1
  return ch,names,dist[e]
 BRAMA=[(2197,-61.5),(2201.3,-60.4),(2203.9,-59.1),(2210.4,-56.4),(2214.9,-54.4),(2219.5,-52.4)]   # Bramowa building passage axis
+def despike(q):
+ changed=True
+ while changed and len(q)>3:
+  changed=False
+  for i in range(1,len(q)-1):
+   a_,b_,c_=np.array(q[i-1]),np.array(q[i]),np.array(q[i+1]);u=b_-a_;w=c_-b_
+   if np.linalg.norm(u)<1e-6 or np.linalg.norm(w)<1e-6:del q[i];changed=True;break
+   turn=math.degrees(math.acos(max(-1,min(1,(u@w)/np.linalg.norm(u)/np.linalg.norm(w)))))
+   if turn>150 and np.linalg.norm(c_-a_)<12:del q[i];changed=True;break
+ return q
+def fillet(q,R=10.0):
+ out=[q[0]]
+ for i in range(1,len(q)-1):
+  a_,b_,c_=np.array(q[i-1]),np.array(q[i]),np.array(q[i+1]);u=a_-b_;w=c_-b_;lu,lw=np.linalg.norm(u),np.linalg.norm(w)
+  if lu<1e-6 or lw<1e-6:continue
+  ang=math.acos(max(-1,min(1,(u@w)/lu/lw)))   # interior angle
+  if math.degrees(math.pi-ang)<=60:out.append(tuple(b_));continue
+  t=min(R/math.tan(ang/2),lu*.45,lw*.45);p0=b_+u/lu*t;p1=b_+w/lw*t
+  for f in np.linspace(0,1,7):out.append(tuple((1-f)**2*p0+2*(1-f)*f*b_+f*f*p1))   # quadratic arc through the corner
+ out.append(q[-1]);return out
 LOOPS={
  7001:('Lublin · pętla od Bramy Krakowskiej',[((2120,-62),'Krakowskie'),((850,150),'Racławick'),((304,-450),'Głęboka'),((1300,-500),'Narutowicza'),((2200,-105),'Królewska')]),
  7002:('Lublin · Stare Miasto przez bramy',[((2150,-63),'Krakowskie'),'BRAMA',((2310,0),'Rynek'),((2400,140),'Grodzka'),((2520,260),None),((2350,380),'Tysiąclecia'),((2215,150),'Lubartowska')]),
@@ -96,16 +116,6 @@ for rid,(title,anchors) in LOOPS.items():
   if c>=1e5:print(rid,'WARNING tight edge on leg to',a)
   pts+=ch[1:];streets.update(nm_);cur=node
 # remove spurs: an anchor beside the road makes the path go to it and straight back
- def despike(q):
-  changed=True
-  while changed and len(q)>3:
-   changed=False
-   for i in range(1,len(q)-1):
-    a_,b_,c_=np.array(q[i-1]),np.array(q[i]),np.array(q[i+1]);u=b_-a_;w=c_-b_
-    if np.linalg.norm(u)<1e-6 or np.linalg.norm(w)<1e-6:del q[i];changed=True;break
-    turn=math.degrees(math.acos(max(-1,min(1,(u@w)/np.linalg.norm(u)/np.linalg.norm(w)))))
-    if turn>150 and np.linalg.norm(c_-a_)<12:del q[i];changed=True;break
-  return q
  before=len(pts);ring=[tuple(p)for p in pts]
  if ring[0]==ring[-1]:ring=ring[:-1]
  for _ in range(len(ring)):   # cyclic despike: also catches a U-turn at the start/finish join
@@ -118,16 +128,6 @@ for rid,(title,anchors) in LOOPS.items():
  sp=samp[best];k0=min(range(len(ring)),key=lambda i:math.dist(ring[i],sp));ring=ring[k0:]+ring[:k0];pts=ring+[ring[0]]
  print(rid,'despiked',before-len(pts),'points; start moved to',[round(sp[0]-OX),round(sp[1]-OY)])
 # fillet sharp corners (>60 deg) with a <=10 m arc: the race AI stops at tight junction turns
- def fillet(q,R=10.0):
-  out=[q[0]]
-  for i in range(1,len(q)-1):
-   a_,b_,c_=np.array(q[i-1]),np.array(q[i]),np.array(q[i+1]);u=a_-b_;w=c_-b_;lu,lw=np.linalg.norm(u),np.linalg.norm(w)
-   if lu<1e-6 or lw<1e-6:continue
-   ang=math.acos(max(-1,min(1,(u@w)/lu/lw)))   # interior angle
-   if math.degrees(math.pi-ang)<=60:out.append(tuple(b_));continue
-   t=min(R/math.tan(ang/2),lu*.45,lw*.45);p0=b_+u/lu*t;p1=b_+w/lw*t
-   for f in np.linspace(0,1,7):out.append(tuple((1-f)**2*p0+2*(1-f)*f*b_+f*f*p1))   # quadratic arc through the corner
-  out.append(q[-1]);return out
  pts=fillet(pts)
  # dense resample, cut dead-end excursions (path returns within 5 m after <=80 m), then
  # cyclic smoothing clipped to 3 m from the real road: turns the race AI can actually take
@@ -155,3 +155,49 @@ for rid,(title,anchors) in LOOPS.items():
  res={'id':rid,'name':title,'lengthM':line.length,'source':'OpenStreetMap road graph; clearance-aware authored loop','origin':[OX,OY,OZ],'streets':{k:round(v)for k,v in streets.most_common()},'outline':outline,'course':course,'rawPoints':[list(p)for p in pts],'simplifyToleranceM':tol}
  (root/f'route-{rid}.json').write_text(json.dumps(res,ensure_ascii=False,separators=(',',':')))
  print(rid,title,round(line.length),'m; outline',len(outline),'; streets',list(res['streets'])[:8])
+# ---- Open courses (Sprint / Drag / downhill Drift) --------------------------------------
+# Anchors run start -> finish. The first leg must give a straight lead-in for the grid; the
+# course keeps race_open.LEAD_M before the start line and RUNOFF_M after the finish line.
+import race_open
+OPEN={
+ 7006:('Lublin · sprint Głęboka do Królewskiej','Sprint',False,[((-900,-262),'Głęboka'),((300,-640),'Głęboka'),((1300,-500),'Narutowicza'),((2200,-105),'Królewska')]),
+ 7007:('Lublin · sprint Nałęczowska do Lipowej','Sprint',False,[((-1880,145),'Nałęczowska'),((-1163,-35),'Nałęczowska'),((-400,190),'Racławick'),((850,-60),'Racławick'),((1300,-320),'Lipowa'),((1400,-700),'Lipowa')]),
+ 7011:('Lublin · drag Aleja Kraśnicka','Drag',False,[((-2000,-880),'Kraśnicka'),((-760,110),'Kraśnicka')]),
+ 7012:('Lublin · drag Aleje Racławickie','Drag',False,[((-470,205),'Racławick'),((1100,-95),'Racławick')]),
+ 7021:('Lublin · drift zjazd Kompozytorów Polskich','Drift',True,[((1110,1490),'Kompozytorów'),((1290,950),'Kompozytorów'),((1160,600),'Kompozytorów')]),
+}
+for rid,(title,kind,downhill,anchors) in OPEN.items():
+ if args.events and rid not in args.events:continue
+ if not args.events and not (root/f'route-{rid}.json').exists():continue
+ used.clear();pts=[];streets=collections.Counter();cur=None
+ for a in anchors:
+  node=near(*a)
+  if cur is None:pts=[node];cur=node;continue
+  ch,nm_,c=path(cur,node)
+  if c>=1e5:print(rid,'WARNING tight edge on leg to',a)
+  pts+=ch[1:];streets.update(nm_);cur=node
+ before=len(pts);pts=despike([tuple(p)for p in pts]);pts=fillet(pts)
+ Lr=LineString(pts);P=np.array([Lr.interpolate(d).coords[0]for d in np.arange(0,Lr.length,2.0)]+[Lr.coords[-1]])
+ changed=True
+ while changed:
+  changed=False
+  for i in range(len(P)):
+   j_hi=min(len(P),i+101)
+   if j_hi<=i+5:continue
+   d=np.linalg.norm(P[i+5:j_hi]-P[i],axis=1)
+   if len(d) and d.min()<5:
+    j=i+5+int(np.argmin(d));P=np.concatenate([P[:i+1],P[j:]]);changed=True;break
+ O=P.copy()
+ for _ in range(12):   # endpoint-clamped smoothing, clipped to 3 m from the real road
+  Q=(race_open.shift(P,1,False)+2*P+race_open.shift(P,-1,False))/4;off=Q-O;nr=np.linalg.norm(off,axis=1,keepdims=True)
+  P=O+off*np.minimum(1,3.0/np.maximum(nr,1e-9))
+ line=LineString([tuple(p)for p in P])
+ if line.length<race_open.LEAD_M+race_open.RUNOFF_M+200:raise SystemExit(f'{rid}: open course too short')
+ course=race_open.resample(line,5,False)
+ res={'id':rid,'name':title,'kind':kind,'downhill':downhill,'open':True,'lengthM':line.length-race_open.LEAD_M-race_open.RUNOFF_M,
+  'source':'OpenStreetMap road graph; clearance-aware authored open course','origin':[OX,OY,OZ],'streets':{k:round(v)for k,v in streets.most_common()},
+  'startPoint':list(line.interpolate(race_open.LEAD_M).coords[0]),'finishPoint':list(line.interpolate(line.length-race_open.RUNOFF_M).coords[0]),
+  'course':course,'rawPoints':[list(p)for p in pts]}
+ res['outline'],_=race_open.outline(res,line)
+ (root/f'route-{rid}.json').write_text(json.dumps(res,ensure_ascii=False,separators=(',',':')))
+ print(rid,kind,title,round(res['lengthM']),'m; outline',len(res['outline']),'; streets',list(res['streets'])[:8])

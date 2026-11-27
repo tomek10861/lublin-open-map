@@ -7,6 +7,7 @@ ap=argparse.ArgumentParser();ap.add_argument('--events',type=int,nargs='*');args
 root=Path(__file__).resolve().parent
 from shapely import STRtree,points as make_points
 import struct,zlib
+import race_open
 body=zlib.decompress((root.parent/'build/custom-city/PL01.town').read_bytes()[12:]);nt,nm,_=struct.unpack_from('<III',body);o=12
 for _ in range(nt):w,h=struct.unpack_from('<II',body,o);o+=8+w*h*3
 walls=[]
@@ -25,18 +26,19 @@ for path in sorted(root.glob('route-7*.json')):
  r=json.loads(path.read_text());
  if args.events and r['id']not in args.events:continue
  r.pop('physicalFit',None);r.pop('unfittedCourse',None)
- source=r.setdefault('unprofiledCourse',r['course'])
+ source=r.setdefault('unprofiledCourse',r['course']);closed=not race_open.is_open(r)
  line=LineString(source);n=math.ceil(line.length/2)
- original=np.array([line.interpolate(i*line.length/n).coords[0]for i in range(n)])
+ original=np.array([line.interpolate(i*line.length/(n if closed else n-1)).coords[0]for i in range(n)])
  p=original.copy();minimum=np.minimum(2.0,np.maximum(0,clearance(original)-.01))
  for _ in range(240):
-  q=(np.roll(p,1,0)+2*p+np.roll(p,-1,0))/4
+  q=(race_open.shift(p,1,closed)+2*p+race_open.shift(p,-1,closed))/4
+  if not closed:q[0],q[-1]=p[0],p[-1]   # open courses keep their lead-in start and run-off end
   ok=clearance(q)>=minimum;p[ok]=q[ok]
- line=LineString([*p,p[0]])
- r['course']=[list(line.interpolate(d).coords[0])for d in np.arange(0,line.length,3)]+[list(p[0])]
+ line=race_open.line_of(p,closed)
+ r['course']=race_open.resample(line,3,closed)
  # Authored broad arcs give the native pursuit controller room to turn; body-fit verifies them.
  profiles=root/'race-corner-profiles.json'
- if profiles.exists():
+ if profiles.exists() and closed:
   points=np.array(r['course'])[:-1]-[746600,381750]
   for corner in json.loads(profiles.read_text())['corners']:
    if r['id']not in corner['events']:continue
@@ -48,9 +50,8 @@ for path in sorted(root.glob('route-7*.json')):
    points=np.concatenate((points[:a],arc,points[b+1:]))
   line=LineString([*(points+[746600,381750]),points[0]+[746600,381750]])
   r['course']=[list(line.interpolate(d).coords[0])for d in np.arange(0,line.length,3)]+[list(line.coords[0])]
- tol=12
- while len(line.simplify(tol,preserve_topology=False).coords)>33:tol+=2
- r.update(outline=list(line.simplify(tol,preserve_topology=False).coords),lengthM=line.length,simplifyToleranceM=tol,profiling={'method':'cyclic diffusion, 2m samples, 240 iterations, physical wall clearance constrained','maxShiftM':float(np.linalg.norm(p-original,axis=1).max())})
+ outline,tol=race_open.outline(r,line)
+ r.update(outline=outline,lengthM=line.length if closed else line.length-race_open.LEAD_M-race_open.RUNOFF_M,simplifyToleranceM=tol,profiling={'method':('cyclic' if closed else 'endpoint-clamped')+' diffusion, 2m samples, 240 iterations, physical wall clearance constrained','maxShiftM':float(np.linalg.norm(p-original,axis=1).max())})
  def turns(points):
   v=np.diff(np.array(points),axis=0);v=v/np.maximum(np.linalg.norm(v,axis=1,keepdims=True),1e-9)
   return float(np.degrees(np.arccos(np.clip((v*np.roll(v,1,0)).sum(1),-1,1))).max())

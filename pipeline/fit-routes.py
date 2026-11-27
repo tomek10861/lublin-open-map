@@ -8,6 +8,7 @@ import shapely
 from city_road_clearance import areas,road_width
 import numpy as np
 from shapely.geometry import LineString
+import race_open
 ap=argparse.ArgumentParser();ap.add_argument('--probe',type=Path,required=True);ap.add_argument('--town',type=Path);ap.add_argument('--events',type=int,nargs='*');args=ap.parse_args()
 root=Path(__file__).resolve().parent;town=args.town or root.parent/'build/custom-city/PL01.town';origin=np.array(json.loads((root/'roi.json').read_text())['originEPSG2180'][:2])
 _,_,buildings=areas(root,road_width,with_buildings=True)
@@ -45,11 +46,11 @@ def detour(segment):
 for path in sorted(root.glob('route-7*.json')):
  r=json.loads(path.read_text());
  if args.events and r['id']not in args.events:continue
- p=np.array(r.setdefault('unfittedCourse',r['course']))[:-1]-origin;worst=0
+ closed=not race_open.is_open(r);p=np.array(r.setdefault('unfittedCourse',r['course']))-origin;p=p[:-1]if closed else p;worst=0
  with tempfile.TemporaryDirectory(prefix='race-body-fit-')as td:
   td=Path(td)
   for iteration in range(24):
-   t=np.roll(p,-1,axis=0)-np.roll(p,1,axis=0);heading=np.arctan2(t[:,1],t[:,0]);probes=td/'input.txt';output=td/'output.txt'
+   t=race_open.shift(p,-1,closed)-race_open.shift(p,1,closed);heading=np.arctan2(t[:,1],t[:,0]);probes=td/'input.txt';output=td/'output.txt'
    probes.write_text(''.join(f"{r['id']} {x} {y} 0 {h}\n"for (x,y),h in zip(p,heading)))
    result=subprocess.run([str(args.probe),str(town),str(probes),str(r['id']),str(output)],capture_output=True,text=True,check=True)
    projected=np.loadtxt(output);push=projected[:,2];worst=max(worst,float(push.max()))
@@ -57,19 +58,21 @@ for path in sorted(root.glob('route-7*.json')):
    if push.max()<.08:break
    if push.max()>.3:
     i=int(push.argmax());a=max(0,i-12);b=min(len(p)-1,i+12)
-    replacement=detour(p[a:b+1]);line=LineString([*p[:a],*replacement,*p[b+1:],p[0]])
-    p=np.array([line.interpolate(d).coords[0]for d in np.arange(0,line.length,3)])
-    continue
+    try:replacement=detour(p[a:b+1])
+    except RuntimeError as error:replacement=None;print(r['id'],'no building detour near',p[i].round(1),'-',error,'; smoothing instead')   # e.g. a bridge pier, not a building footprint
+    if replacement is not None:
+     line=race_open.line_of([*p[:a],*replacement,*p[b+1:]],closed)
+     p=np.array(race_open.resample(line,3,closed));p=p[:-1]if closed else p
+     continue
    d=projected[:,:2]-p;weights=(push>.04).astype(float);smooth=np.zeros_like(d);total=np.zeros(len(p))
    for k in range(-7,8):
-    w=math.exp(-.5*(k/3)**2);smooth+=np.roll(d,k,axis=0)*w;total+=np.roll(weights,k)*w
+    w=math.exp(-.5*(k/3)**2);smooth+=race_open.shift(d,k,closed)*w;total+=race_open.shift(weights,k,closed)*w
    p+=smooth/np.maximum(1,total)[:,None]*1.1
 
   else:raise RuntimeError(f"{r['id']}: physical course fit did not converge")
- line=LineString([*p,p[0]]);course=[list(np.array(line.interpolate(d).coords[0])+origin)for d in np.arange(0,line.length,3)]+[list(p[0]+origin)]
- tol=12
- while len(line.simplify(tol,preserve_topology=False).coords)>33:tol+=2
- r.update(course=course,outline=[list(np.array(q)+origin)for q in line.simplify(tol,preserve_topology=False).coords],lengthM=line.length,simplifyToleranceM=tol,physicalFit={'solver':'native/src physics.c collide_body_walls_preview','bodyEnvelopeM':[5.6,3.1,1.5],'iterations':iteration+1,'maximumInitialCorrectionM':worst,'localDetourLimitM':20})
+ line=race_open.line_of(p+origin,closed);course=race_open.resample(line,3,closed)
+ outline,tol=race_open.outline(r,line)
+ r.update(course=course,outline=[list(q)for q in outline],lengthM=line.length if closed else line.length-race_open.LEAD_M-race_open.RUNOFF_M,simplifyToleranceM=tol,physicalFit={'solver':'native/src physics.c collide_body_walls_preview','bodyEnvelopeM':[5.6,3.1,1.5],'iterations':iteration+1,'maximumInitialCorrectionM':worst,'localDetourLimitM':20})
  r['physicalFit']['courseSHA256']=hashlib.sha256(json.dumps(r['course'],separators=(',',':')).encode()).hexdigest()
  r['physicalFit']['collisionTownSHA256']=hashlib.sha256(town.read_bytes()).hexdigest()
  path.write_text(json.dumps(r,ensure_ascii=False,separators=(',',':')))
